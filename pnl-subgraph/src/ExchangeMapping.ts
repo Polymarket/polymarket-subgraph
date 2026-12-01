@@ -23,21 +23,22 @@ event OrderFilled(
 export function handleOrderFilled(event: OrderFilled): void {
   const order = parseOrderFilled(event);
 
-  // dollars per share
-  const price = order.quoteAmount.times(COLLATERAL_SCALE).div(order.baseAmount);
+  // Preserve the existing gross OrderFilled convention. The quote is already
+  // collateral; rounding it to a unit price would discard paid cash.
+  const quoteScaled = order.quoteAmount.times(COLLATERAL_SCALE);
 
   if (order.side == TradeType.BUY) {
     updateUserPositionWithBuy(
       order.account,
       order.positionId,
-      price,
+      quoteScaled,
       order.baseAmount,
     );
   } else {
     updateUserPositionWithSell(
       order.account,
       order.positionId,
-      price,
+      quoteScaled,
       order.baseAmount,
     );
   }

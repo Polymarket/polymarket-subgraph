@@ -25,10 +25,6 @@ export function handleBuy(event: FPMMBuy): void {
     return;
   }
 
-  // price is investmentAmount / outcomeTokensBought
-  const price = event.params.investmentAmount
-    .times(COLLATERAL_SCALE)
-    .div(event.params.outcomeTokensBought);
   const outcomeIndex = event.params.outcomeIndex.toI32();
 
   const fpmm = FPMM.load(event.address.toHexString());
@@ -47,7 +43,7 @@ export function handleBuy(event: FPMMBuy): void {
   updateUserPositionWithBuy(
     event.params.buyer,
     positionId,
-    price,
+    event.params.investmentAmount.times(COLLATERAL_SCALE),
     event.params.outcomeTokensBought,
   );
 }
@@ -65,10 +61,6 @@ export function handleSell(event: FPMMSell): void {
     return;
   }
 
-  // price is returnAmount / outcomeTokensSold
-  const price = event.params.returnAmount
-    .times(COLLATERAL_SCALE)
-    .div(event.params.outcomeTokensSold);
   const outcomeIndex = event.params.outcomeIndex.toI32();
 
   const fpmm = FPMM.load(event.address.toHexString());
@@ -86,7 +78,7 @@ export function handleSell(event: FPMMSell): void {
   updateUserPositionWithSell(
     event.params.seller,
     positionId,
-    price,
+    event.params.returnAmount.times(COLLATERAL_SCALE),
     event.params.outcomeTokensSold,
   );
 }
@@ -126,12 +118,12 @@ export function handleFundingAdded(event: FPMMFundingAdded): void {
   const sendbackDetails = parseFundingAddedSendback(event);
   const positionId = condition.positionIds[sendbackDetails.outcomeIndex];
 
-  // we consider that the user is buying the resulting token
-  // at the market price
+  // Keep the existing market-price allocation between the returned token and LP shares.
+  const tokenCost = sendbackDetails.amount.times(sendbackDetails.price);
   updateUserPositionWithBuy(
     event.params.funder,
     positionId,
-    sendbackDetails.price,
+    tokenCost,
     sendbackDetails.amount,
   );
 
@@ -144,21 +136,12 @@ export function handleFundingAdded(event: FPMMFundingAdded): void {
     event.params.amountsAdded[0] > event.params.amountsAdded[1]
       ? event.params.amountsAdded[0]
       : event.params.amountsAdded[1];
-  // we compute the cost of the token received
-  const tokenCost = sendbackDetails.amount
-    .times(sendbackDetails.price)
-    .div(COLLATERAL_SCALE);
-  // the leftover USDC is used to purchase the LP position
-  const LpShareCost = totalUSDCSpend.minus(tokenCost);
-  // then the price of the LP position is the cost of the LP position divided by the number of shares minted
-  const LpSharePrice = LpShareCost.times(COLLATERAL_SCALE).div(
-    event.params.sharesMinted,
-  );
+  const lpShareCost = totalUSDCSpend.times(COLLATERAL_SCALE).minus(tokenCost);
 
   updateUserPositionWithBuy(
     event.params.funder,
     BigInt.fromByteArray(event.address),
-    LpSharePrice,
+    lpShareCost,
     event.params.sharesMinted,
   );
 }
@@ -203,13 +186,13 @@ export function handleFundingRemoved(event: FPMMFundingRemoved): void {
     // @ts-expect-error: Cannot find name 'u8'.
     const tokenPrice = computeFpmmPrice(event.params.amountsRemoved, <u8>i);
     const tokenAmount = event.params.amountsRemoved[i];
-    const tokenCost = tokenPrice.times(tokenAmount).div(COLLATERAL_SCALE);
+    const tokenCost = tokenPrice.times(tokenAmount);
     tokensCost = tokensCost.plus(tokenCost);
 
     updateUserPositionWithBuy(
       event.params.funder,
       positionId,
-      tokenPrice,
+      tokenCost,
       tokenAmount,
     );
   }
@@ -221,15 +204,14 @@ export function handleFundingRemoved(event: FPMMFundingRemoved): void {
   // now we consider selling the LP shares
   // for the collateral removed,
   // _minus_ the cost of the tokens received
-  const LpSalePrice = event.params.collateralRemovedFromFeePool
-    .minus(tokensCost)
+  const lpProceeds = event.params.collateralRemovedFromFeePool
     .times(COLLATERAL_SCALE)
-    .div(event.params.sharesBurnt);
+    .minus(tokensCost);
 
   updateUserPositionWithSell(
     event.params.funder,
     BigInt.fromByteArray(event.address),
-    LpSalePrice,
+    lpProceeds,
     event.params.sharesBurnt,
   );
 }

@@ -2,4 +2,4 @@ specVersion: 0.0.4
 description: Polymarket
 repository: https://github.com/Polymarket/polymarket-subgraph
 schema:
-  file: ./.test_schema.graphql
+  file: ../pnl-subgraph/schema.graphql

@@ -21,6 +21,8 @@ const loadOrCreateUserPosition = (
     userPosition.amount = BigInt.zero();
     userPosition.realizedPnl = BigInt.zero();
     userPosition.totalBought = BigInt.zero();
+    userPosition.costBasisScaled = BigInt.zero();
+    userPosition.realizedPnlScaled = BigInt.zero();
   }
 
   return userPosition;
