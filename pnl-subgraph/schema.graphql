@@ -14,6 +14,10 @@ type UserPosition @entity {
   realizedPnl: BigInt!
   "total amount of token bought"
   totalBought: BigInt!
+  "Remaining acquisition cost in collateral base units times 10^6"
+  costBasisScaled: BigInt
+  "Cumulative signed realized result in collateral base units times 10^6"
+  realizedPnlScaled: BigInt
 }
 
 # Neg Risk Events/Markets

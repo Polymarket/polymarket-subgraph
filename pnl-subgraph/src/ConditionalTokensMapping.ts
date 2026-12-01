@@ -49,7 +49,7 @@ export function handlePositionSplit(event: PositionSplit): void {
     updateUserPositionWithBuy(
       event.params.stakeholder,
       positionId,
-      FIFTY_CENTS,
+      FIFTY_CENTS.times(event.params.amount),
       event.params.amount,
     );
   }
@@ -83,7 +83,7 @@ export function handlePositionsMerge(event: PositionsMerge): void {
     updateUserPositionWithSell(
       event.params.stakeholder,
       positionId,
-      FIFTY_CENTS,
+      FIFTY_CENTS.times(event.params.amount),
       event.params.amount,
     );
   }
@@ -116,9 +116,14 @@ export function handlePayoutRedemption(event: PayoutRedemption): void {
   const payoutNumerators = condition.payoutNumerators;
   const payoutDenominator = condition.payoutDenominator;
 
-  // @ts-expect-error Cannot find name 'u8'.
-  let outcomeIndex: u8 = 0;
-  for (; outcomeIndex < 2; outcomeIndex++) {
+  for (let i = 0; i < event.params.indexSets.length; i++) {
+    const indexSet = event.params.indexSets[i];
+    let outcomeIndex = 0;
+    if (indexSet.equals(BigInt.fromI32(2))) {
+      outcomeIndex = 1;
+    } else if (!indexSet.equals(BigInt.fromI32(1))) {
+      continue;
+    }
     const positionId = condition.positionIds[outcomeIndex];
 
     const userPosition = loadOrCreateUserPosition(
@@ -128,13 +133,13 @@ export function handlePayoutRedemption(event: PayoutRedemption): void {
 
     // the user redeems their entire amount
     const amount = userPosition.amount;
-    const price = payoutNumerators[outcomeIndex]
-      .times(COLLATERAL_SCALE)
+    const payout = amount
+      .times(payoutNumerators[outcomeIndex])
       .div(payoutDenominator);
     updateUserPositionWithSell(
       event.params.redeemer,
       positionId,
-      price,
+      payout.times(COLLATERAL_SCALE),
       amount,
     );
   }

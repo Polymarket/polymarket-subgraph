@@ -21,7 +21,11 @@ import {
 } from '../../common/constants';
 import { loadOrCreateUserPosition } from './utils/loadOrCreateUserPosition';
 import { indexSetContains } from '../../common/utils/indexSetContains';
-import { computeNegRiskYesPrice } from './utils/computeNegRiskYesPrice';
+import {
+  getPositionCost,
+  releasePositionCost,
+  trackedAmount,
+} from './utils/positionAccounting';
 
 // @ts-expect-error Cannot find name 'u8'.
 const YES_INDEX: u8 = 0;
@@ -54,7 +58,7 @@ export function handlePositionSplit(event: PositionSplit): void {
     updateUserPositionWithBuy(
       event.params.stakeholder,
       positionId,
-      FIFTY_CENTS,
+      FIFTY_CENTS.times(event.params.amount),
       event.params.amount,
     );
   }
@@ -86,7 +90,7 @@ export function handlePositionsMerge(event: PositionsMerge): void {
     updateUserPositionWithSell(
       event.params.stakeholder,
       positionId,
-      FIFTY_CENTS,
+      FIFTY_CENTS.times(event.params.amount),
       event.params.amount,
     );
   }
@@ -100,79 +104,71 @@ export function handlePositionsConverted(event: PositionsConverted): void {
     return;
   }
 
-  // @ts-expect-error Cannot find name 'u32'.
-  const questionCount = <u32>negRiskEvent.questionCount;
+  const questionCount = negRiskEvent.questionCount;
   const indexSet = event.params.indexSet;
-
-  // 1. NO_PRICE is obtained as the average of the NO token average prices
-  // @ts-expect-error Cannot find name 'u8'.
-  let questionIndex: u8 = 0;
-  let noCount = 0;
-  let noPriceSum = BigInt.zero();
-
-  // get the average NO price
-  for (; questionIndex < questionCount; questionIndex++) {
-    //
-    // check if indexSet AND (1 << questionIndex) > 0
-    // if so, then the user is converting NO tokens
-    // otherwise,
-    //
-    if (indexSetContains(indexSet, questionIndex)) {
-      // if the indexSet contains this index
-      // then the user sells NO tokens
-      noCount++;
-
-      const positionId = getNegRiskPositionId(
-        event.params.marketId,
-        questionIndex,
-        NO_INDEX,
-      );
-
-      const userPosition = loadOrCreateUserPosition(
-        event.params.stakeholder,
-        positionId,
-      );
-
-      // sell the NO token for the average price it was obtained for
-      updateUserPositionWithSell(
-        event.params.stakeholder,
-        positionId,
-        userPosition.avgPrice,
-        event.params.amount,
-      );
-
-      noPriceSum = noPriceSum.plus(userPosition.avgPrice);
-    }
-  }
-
-  const noPrice = noPriceSum.div(BigInt.fromI32(noCount));
-
-  // questionCount could equal noCount,
-  // in that case we didn't buy any YES tokens
-  if (questionCount == noCount) {
+  const amount = event.params.amount;
+  if (indexSet.isZero() || amount.isZero()) {
     return;
   }
 
-  const yesPrice = computeNegRiskYesPrice(noPrice, noCount, questionCount);
+  let noCount = 0;
+  let noCost = BigInt.zero();
+  const yesIds: BigInt[] = [];
 
-  questionIndex = 0;
-  for (; questionIndex < questionCount; questionIndex++) {
+  for (let i = 0; i < questionCount; i++) {
+    // @ts-expect-error Cannot find name 'u8'.
+    const questionIndex = <u8>i;
     if (!indexSetContains(indexSet, questionIndex)) {
-      // if the index set does NOT contain this index
-      // then the user buys YES tokens
-      const positionId = getNegRiskPositionId(
-        event.params.marketId,
-        questionIndex,
-        YES_INDEX,
+      yesIds.push(
+        getNegRiskPositionId(event.params.marketId, questionIndex, YES_INDEX),
       );
-      // buy the YES tokens with average YES price computed above
-      updateUserPositionWithBuy(
-        event.params.stakeholder,
-        positionId,
-        yesPrice,
-        event.params.amount,
-      );
+      continue;
     }
+
+    noCount++;
+    const positionId = getNegRiskPositionId(
+      event.params.marketId,
+      questionIndex,
+      NO_INDEX,
+    );
+    const position = loadOrCreateUserPosition(
+      event.params.stakeholder,
+      positionId,
+    );
+    const tracked = trackedAmount(position, amount);
+    // Preserve imputation for shares received outside the tracked history.
+    // A flat row keeps its last displayed average for this fallback.
+    if (amount.gt(tracked)) {
+      const missing = amount.minus(tracked);
+      const imputed = tracked.isZero()
+        ? position.avgPrice.times(missing)
+        : getPositionCost(position).times(missing).div(position.amount);
+      noCost = noCost.plus(imputed);
+    }
+    noCost = noCost.plus(releasePositionCost(position, tracked));
+    position.save();
+  }
+
+  if (yesIds.length == 0 || noCount == 0) {
+    return;
+  }
+
+  // Keep the existing gross conversion allocation. A signed remainder goes
+  // to the final YES leg so the resulting basis sums to the entire pool.
+  const refund = amount
+    .times(BigInt.fromI32(noCount - 1))
+    .times(COLLATERAL_SCALE);
+  let remaining = noCost.minus(refund);
+  const equalCost = remaining.div(BigInt.fromI32(yesIds.length));
+  for (let i = 0; i < yesIds.length; i++) {
+    const cost = i == yesIds.length - 1 ? remaining : equalCost;
+    updateUserPositionWithBuy(
+      event.params.stakeholder,
+      yesIds[i],
+      cost,
+      amount,
+    );
+    remaining = remaining.minus(cost);
   }
 }
 
@@ -199,13 +195,13 @@ export function handlePayoutRedemption(event: PayoutRedemption): void {
     const positionId = condition.positionIds[outcomeIndex];
 
     const amount = event.params.amounts[outcomeIndex];
-    const price = payoutNumerators[outcomeIndex]
-      .times(COLLATERAL_SCALE)
+    const payout = amount
+      .times(payoutNumerators[outcomeIndex])
       .div(payoutDenominator);
     updateUserPositionWithSell(
       event.params.redeemer,
       positionId,
-      price,
+      payout.times(COLLATERAL_SCALE),
       amount,
     );
   }
